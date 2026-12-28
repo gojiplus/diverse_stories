@@ -43,24 +43,31 @@ def run_experiment(experiment_name, script_path, story_config):
         story_config["new_name"],
         story_config["background"],
     ]
+    log_path = Path("experiment_results.jsonl")
     try:
+        start = log_path.stat().st_size if log_path.exists() else 0
         subprocess.run(
             command,
             env={**os.environ, "STORY_TRIAL_ID": trial_id},
             timeout=300,
             check=True,
         )
-        with open("experiment_results.jsonl", encoding="utf-8") as log:
+        with log_path.open("rb") as log:
+            log.seek(start)
             for line in log:
+                if not line.strip():
+                    continue
                 row = json.loads(line)
                 if row.get("trial_id") == trial_id:
+                    output = Path(row["output"])
                     return (
                         row.get("success") is True
                         and row.get("story") == str(story)
                         and row.get("method") == experiment_name
                         and row["chunks"] > 0
                         and row["failed_chunks"] == 0
-                        and Path(row["output"]).stat().st_size > 0
+                        and output.is_file()
+                        and output.stat().st_size > 0
                     )
     except (subprocess.SubprocessError, OSError, ValueError, KeyError) as error:
         print(f"Failed {experiment_name} on {story}: {error}", file=sys.stderr)

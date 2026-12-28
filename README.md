@@ -17,7 +17,7 @@ Install `requirements.txt` in a Python 3.13 environment and set `OPENAI_API_KEY`
 python diverse_stories.py
 ```
 
-The interactive script saves your inputs in `story_user_input.json` and writes the result beside the source. Use a copy of a source file if you want to keep a previous adaptation at the same path.
+The interactive script saves your inputs in `story_user_input.jsonl` and writes the result beside the source. Use a copy of a source file if you want to keep a previous adaptation at the same path.
 
 ### Experiments
 

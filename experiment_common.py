@@ -2,7 +2,6 @@
 
 import argparse
 import asyncio
-import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
@@ -11,6 +10,7 @@ from time import perf_counter
 import openai
 
 from story_io import (
+    append_record,
     chunk_story,
     combine,
     completed_text,
@@ -123,8 +123,7 @@ async def run_trial(
         record["error_type"] = type(exc).__name__
         raise
     finally:
-        with open("experiment_results.jsonl", "a", encoding="utf-8") as log:
-            log.write(json.dumps(record) + "\n")
+        append_record("experiment_results.jsonl", record)
 
     print(f"Completed {method} in {elapsed:.2f}s ({len(chunks)} chunks)")
     return result, elapsed

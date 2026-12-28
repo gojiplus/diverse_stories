@@ -175,3 +175,4 @@ cython_debug/
 *.adapted*.txt
 experiment_results.jsonl
 experiment_summary.json
+story_user_input.jsonl

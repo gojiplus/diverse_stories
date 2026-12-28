@@ -315,3 +315,89 @@ class AsyncOpenAI:
     assert last_record(tmp_path)["success"] is True
     assert Path(last_record(tmp_path)["output"]).read_text() == "Nayna ran."
     assert source.read_text() == "Alice ran."
+
+
+def test_single_oversized_paragraph_terminates_on_context_error(monkeypatch):
+    class Overflow(Exception):
+        code = "context_length_exceeded"
+
+    sizes = []
+
+    def reject(**params):
+        sizes.append(
+            len(params["messages"][1]["content"].split("Original text:\n")[-1].split())
+        )
+        raise Overflow
+
+    monkeypatch.setattr(stories.openai, "BadRequestError", Overflow)
+    monkeypatch.setattr(
+        stories.openai,
+        "chat",
+        SimpleNamespace(completions=SimpleNamespace(create=reject)),
+    )
+    with pytest.raises(Overflow):
+        stories.rewrite_chunk_with_ai("word " * 2000, "rewrite")
+    assert sizes == [2000, 1000, 500, 250, 125, 62, 31, 15, 7, 3, 1]
+
+
+def test_prior_log_damage_does_not_mask_current_record(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    log = tmp_path / "experiment_results.jsonl"
+    log.write_text('\n{"interrupted":', encoding="utf-8")
+    result = tmp_path / "result.txt"
+    result.write_text("Complete.", encoding="utf-8")
+    config = dict(file="probe", old_name="A", new_name="B", background="test")
+    monkeypatch.setattr(runner, "uuid4", lambda: SimpleNamespace(hex="new"))
+    child = tmp_path / "success.py"
+    row = dict(
+        trial_id="new",
+        story="probe",
+        method="async",
+        chunks=1,
+        failed_chunks=0,
+        success=True,
+        output=str(result),
+    )
+    child.write_text(
+        "from story_io import append_record\n"
+        f'append_record("experiment_results.jsonl", {row!r})\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("PYTHONPATH", str(runner.ROOT))
+    assert runner.run_experiment("async", child, config)
+    assert last_record(tmp_path) == row
+
+
+@pytest.mark.parametrize("output", ["", "."])
+def test_directory_is_not_an_output(tmp_path, monkeypatch, output):
+    monkeypatch.chdir(tmp_path)
+    config = dict(file="probe", old_name="A", new_name="B", background="test")
+    row = dict(
+        trial_id="new",
+        story="probe",
+        method="async",
+        chunks=1,
+        failed_chunks=0,
+        success=True,
+        output=output,
+    )
+    monkeypatch.setattr(runner, "uuid4", lambda: SimpleNamespace(hex="new"))
+
+    def report(*args, **kwargs):
+        Path("experiment_results.jsonl").write_text(json.dumps(row), encoding="utf-8")
+
+    monkeypatch.setattr(runner.subprocess, "run", report)
+    assert not runner.run_experiment("async", "script.py", config)
+
+
+def test_input_log_is_valid_json_lines_and_ignores_invalid_fields(
+    tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    for name in ["Nayna", "नयना"]:
+        stories.save_user_input("story.txt", "Alice", name, "Mumbai", "a festival")
+    with pytest.raises(ValueError):
+        stories.save_user_input("story.txt", "Alice", "  ", "Mumbai", "a festival")
+    rows = Path("story_user_input.jsonl").read_text(encoding="utf-8").splitlines()
+    assert [json.loads(line)["new_name"] for line in rows] == ["Nayna", "नयना"]
+    assert not Path("story_user_input.json").exists()

@@ -1,4 +1,3 @@
-import json
 import logging
 import os
 from datetime import datetime
@@ -7,7 +6,7 @@ from textwrap import dedent
 
 import openai
 
-from story_io import chunk_story, combine, response_text, save_adaptation
+from story_io import append_record, chunk_story, combine, response_text, save_adaptation
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -16,6 +15,8 @@ MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
 
 
 def save_user_input(story_path, old_name, new_name, background, cultural_elements):
+    if not all(x.strip() for x in (old_name, new_name, background, cultural_elements)):
+        raise ValueError("All fields must be non-empty")
     input_data = {
         "timestamp": datetime.now().isoformat(),
         "story_path": story_path,
@@ -25,9 +26,7 @@ def save_user_input(story_path, old_name, new_name, background, cultural_element
         "cultural_elements": cultural_elements,
     }
 
-    with open("story_user_input.json", "a") as f:
-        json.dump(input_data, f)
-        f.write("\n")
+    append_record("story_user_input.jsonl", input_data)
 
 
 def get_ideal_prompt(old_name, new_name, story_name, background, cultural_elements):
@@ -120,10 +119,9 @@ def main():
     print("replace ghosts with atmas, adapt Victorian London to modern Mumbai')")
     cultural_elements = input("Cultural adaptations: ").strip()
 
-    save_user_input(story_path, old_name, new_name, background, cultural_elements)
-
     logger.info("Processing your story... This might take a few minutes.")
     try:
+        save_user_input(story_path, old_name, new_name, background, cultural_elements)
         rewritten_story = process_story(
             story_path, old_name, new_name, background, cultural_elements
         )

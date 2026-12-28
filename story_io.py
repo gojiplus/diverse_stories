@@ -1,5 +1,6 @@
 """Chunk boundaries and publication checks shared by every adaptation route."""
 
+import json
 import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -74,3 +75,13 @@ def save_adaptation(source, text, method=None):
         temporary.write_text(text, encoding="utf-8")
         temporary.replace(output)
     return output
+
+
+def append_record(path, record):
+    """Keep a prior interrupted write separate from the next JSON record."""
+    with open(path, "a+b") as log:
+        if log.tell():
+            log.seek(-1, 2)
+            if log.read(1) != b"\n":
+                log.write(b"\n")
+        log.write((json.dumps(record, ensure_ascii=False) + "\n").encode("utf-8"))
