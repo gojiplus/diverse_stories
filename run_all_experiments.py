@@ -1,121 +1,109 @@
 #!/usr/bin/env python3
-"""
-Master script to run all experiments and compare performance
-"""
+"""Run the five request strategies on the two sources shipped here."""
 
-import asyncio
-import subprocess
+import argparse
 import json
-from datetime import datetime
+import os
+import subprocess
+import sys
+from pathlib import Path
+from uuid import uuid4
 
-# Test configurations
+ROOT = Path(__file__).resolve().parent
 TEST_STORIES = [
     {
-        "file": "test_stories/sherlock_holmes.txt",
-        "old_name": "Sherlock Holmes",
-        "new_name": "Rajesh Sharma",
-        "background": "a brilliant detective from Delhi who drinks chai and practices meditation"
+        "file": "alice_in_wonderland.txt",
+        "old_name": "Alice",
+        "new_name": "Nayna",
+        "background": "a girl from Mumbai who loves rhyme and the color blue",
     },
     {
-        "file": "test_stories/pride_prejudice.txt",
-        "old_name": "Elizabeth Bennet",
-        "new_name": "Aisha Patel",
-        "background": "a witty young woman from a middle-class family in Ahmedabad"
+        "file": "christmas_carol.txt",
+        "old_name": "Scrooge",
+        "new_name": "Laxmidas",
+        "background": "a merchant in Mumbai in the 2010s",
     },
-    {
-        "file": "test_stories/metamorphosis.txt",
-        "old_name": "Gregor Samsa",
-        "new_name": "Wei Chen",
-        "background": "a hardworking salesman from Shanghai supporting his family"
-    },
-    {
-        "file": "test_stories/gift_of_magi.txt",
-        "old_name": "Della",
-        "new_name": "Fatima",
-        "background": "a loving wife in Cairo during Ramadan"
-    },
-    {
-        "file": "test_stories/yellow_wallpaper.txt",
-        "old_name": "Jane",
-        "new_name": "Keiko",
-        "background": "a young woman in Tokyo struggling with postpartum depression"
-    }
 ]
 
 EXPERIMENTS = [
-    ("async", "experiment_async.py"),
-    ("batch", "experiment_batch.py"),
-    ("streaming", "experiment_streaming.py"),
-    ("optimized", "experiment_optimized.py"),
-    ("hybrid", "experiment_hybrid.py")
+    (method, f"experiment_{method}.py")
+    for method in ("optimized", "async", "batch", "streaming", "hybrid")
 ]
 
-def run_experiment(experiment_name, script_path, story_config):
-    """Run a single experiment"""
-    print(f"\n{'='*60}")
-    print(f"Running {experiment_name} on {story_config['file']}")
-    print(f"{'='*60}\n")
 
-    cmd = [
-        "python3",
-        script_path,
-        story_config["file"],
+def run_experiment(experiment_name, script_path, story_config):
+    """Require this invocation's successful record and nonempty output."""
+    trial_id = uuid4().hex
+    story = story_config["file"]
+    command = [
+        sys.executable,
+        str(script_path),
+        str(story),
         story_config["old_name"],
         story_config["new_name"],
-        story_config["background"]
+        story_config["background"],
     ]
-
+    log_path = Path("experiment_results.jsonl")
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
-        print(result.stdout)
-        if result.stderr:
-            print("STDERR:", result.stderr)
-        return result.returncode == 0
-    except subprocess.TimeoutExpired:
-        print(f"✗ TIMEOUT (>5 minutes)")
-        return False
-    except Exception as e:
-        print(f"✗ ERROR: {e}")
-        return False
+        start = log_path.stat().st_size if log_path.exists() else 0
+        subprocess.run(
+            command,
+            env={**os.environ, "STORY_TRIAL_ID": trial_id},
+            timeout=300,
+            check=True,
+        )
+        with log_path.open("rb") as log:
+            log.seek(start)
+            for line in log:
+                if not line.strip():
+                    continue
+                row = json.loads(line)
+                if row.get("trial_id") == trial_id:
+                    output = Path(row["output"])
+                    return (
+                        row.get("success") is True
+                        and row.get("story") == str(story)
+                        and row.get("method") == experiment_name
+                        and row["chunks"] > 0
+                        and row["failed_chunks"] == 0
+                        and output.is_file()
+                        and output.stat().st_size > 0
+                    )
+    except (subprocess.SubprocessError, OSError, ValueError, KeyError) as error:
+        print(f"Failed {experiment_name} on {story}: {error}", file=sys.stderr)
+    return False
 
-async def main():
-    """Run all experiments"""
-    print(f"Starting experiments at {datetime.now().isoformat()}")
-    print(f"Testing {len(TEST_STORIES)} stories with {len(EXPERIMENTS)} methods")
 
-    results_summary = []
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--run", action="store_true", help="Send the two stories to the model API"
+    )
+    args = parser.parse_args()
+    stories = [{**s, "file": str(ROOT / s["file"])} for s in TEST_STORIES]
+    for item in stories:
+        source = Path(item["file"])
+        words = len(source.read_text(encoding="utf-8").split())
+        if not words:
+            parser.error(f"Empty input: {source}")
+        print(f"{source.name}: {words:,} words")
+    if not args.run:
+        print("Input check complete. Use --run to send paid requests.")
+        return 0
 
-    # Run each experiment on each story
-    for story in TEST_STORIES:
-        for exp_name, exp_script in EXPERIMENTS:
-            success = run_experiment(exp_name, exp_script, story)
-            results_summary.append({
-                "story": story["file"],
-                "method": exp_name,
-                "success": success,
-                "timestamp": datetime.now().isoformat()
-            })
+    results = []
+    for story in stories:
+        for name, script in EXPERIMENTS:
+            success = run_experiment(name, ROOT / script, story)
+            results.append({"story": story["file"], "method": name, "success": success})
+            Path("experiment_summary.json").write_text(
+                json.dumps(results, indent=2) + "\n", encoding="utf-8"
+            )
 
-    # Save summary
-    with open("experiment_summary.json", "w") as f:
-        json.dump(results_summary, f, indent=2)
+    failures = sum(not row["success"] for row in results)
+    print(f"{failures} of {len(results)} trials failed")
+    return int(failures > 0)
 
-    print(f"\n{'='*60}")
-    print("All experiments complete!")
-    print("Results saved to:")
-    print("  - experiment_results.jsonl (detailed)")
-    print("  - experiment_summary.json (summary)")
-    print(f"{'='*60}\n")
-
-    # Print summary
-    print("\nSUMMARY:")
-    for story in TEST_STORIES:
-        print(f"\n{story['file']}:")
-        for exp_name, _ in EXPERIMENTS:
-            success = any(r["success"] for r in results_summary
-                         if r["story"] == story["file"] and r["method"] == exp_name)
-            status = "✓" if success else "✗"
-            print(f"  {status} {exp_name}")
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    sys.exit(main())

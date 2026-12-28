@@ -170,3 +170,9 @@ cython_debug/
 # PyPI configuration file
 .pypirc
 .DS_Store
+
+# Local adaptations and per-run timing logs
+*.adapted*.txt
+experiment_results.jsonl
+experiment_summary.json
+story_user_input.jsonl
